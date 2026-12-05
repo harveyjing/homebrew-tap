@@ -7,7 +7,7 @@ class SshCopyIdWin < Formula
 
   bottle do
     root_url "https://github.com/harveyjing/homebrew-tap/releases/download/ssh-copy-id-win-0.1.1"
-    sha256 cellar: :any_skip_relocation, all: "1041ed97d047a5dfb524d4b6c1bcb841aa0635af85500ce0349cb066a16a132d"
+    sha256 cellar: :any_skip_relocation, all: "7f568186cb4ac61d6addcbb546524c4653d41ce951e0ca558f381cb2e3739b6c"
   end
 
   def install
