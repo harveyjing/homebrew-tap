@@ -12,18 +12,10 @@ brew install harveyjing/tap/ssh-copy-id-win
 
 ## Releasing a new version (maintainer notes)
 
-Bottles (prebuilt packages) are built by GitHub Actions, so users never need a compiler.
-
-1. Tag a new release in the tool's repo, for example `v0.1.2`.
-2. Open a pull request here that updates the formula's `url` and `sha256`:
+1. Tag the version in [ssh-copy-id-win](https://github.com/harveyjing/ssh-copy-id-win), for example `v0.1.2`.
+2. Run the release workflow:
    ```sh
-   brew bump-formula-pr --no-fork --url=https://github.com/harveyjing/ssh-copy-id-win/archive/refs/tags/v0.1.2.tar.gz harveyjing/tap/ssh-copy-id-win
+   gh workflow run release.yml --repo harveyjing/homebrew-tap -f version=0.1.2
    ```
-3. The **brew test-bot** workflow builds bottles on macOS and Linux and runs `brew audit` and the formula's test.
-4. When it passes, publish with the PR number:
-   ```sh
-   gh workflow run publish.yml --repo harveyjing/homebrew-tap -f pull_request=<number>
-   ```
-   The **brew pr-pull** workflow uploads the bottles to a GitHub release, adds the `bottle do` block to the formula, and pushes the result to `main`, which closes the pull request.
 
-Don't merge these pull requests with GitHub's merge button: that skips the bottles.
+It updates the formula, builds one bottle (prebuilt package) that works on every platform, uploads it here as a release, checks that it installs, and pushes the formula. Users then get it with `brew upgrade`.

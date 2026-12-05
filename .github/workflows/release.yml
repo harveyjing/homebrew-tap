@@ -1,0 +1,127 @@
+# Release a new version of ssh-copy-id-win:
+#   1. Tag the version in harveyjing/ssh-copy-id-win, for example v0.1.2.
+#   2. gh workflow run release.yml --repo harveyjing/homebrew-tap -f version=0.1.2
+#
+# This points the formula at that tag, builds one bottle (prebuilt package)
+# that works on every platform, because the formula only installs a shell
+# script, uploads it as a release of this repo, checks that it installs, and
+# pushes the updated formula to main. Running it again for the same version
+# rebuilds and replaces that version's bottle.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, without the v (for example 0.1.2)"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency: release
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      FORMULA: ssh-copy-id-win
+      SOURCE_REPO: harveyjing/ssh-copy-id-win
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_ENV_HINTS: 1
+    steps:
+      - name: Set up Homebrew
+        id: brew
+        uses: Homebrew/actions/setup-homebrew@ceec4e8419bb3c97ce96e9dda7738499ed5f869d # 2026.11.14.1
+
+      - name: Point the formula at the new version
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "::error::version must look like 0.1.2 (no v)"; exit 1; }
+          url="https://github.com/$SOURCE_REPO/archive/refs/tags/v$VERSION.tar.gz"
+          sha=$(curl -fsSL "$url" | sha256sum | cut -d' ' -f1) ||
+            { echo "::error::can't download $url: is there a tag v$VERSION in $SOURCE_REPO?"; exit 1; }
+          URL="$url" SHA="$sha" python3 - <<'EOF'
+          import os, re
+          path = f"Formula/{os.environ['FORMULA']}.rb"
+          s = open(path).read()
+          s = re.sub(r'^  url ".*"$', f'  url "{os.environ["URL"]}"', s, count=1, flags=re.M)
+          s = re.sub(r'^  sha256 ".*"$', f'  sha256 "{os.environ["SHA"]}"', s, count=1, flags=re.M)
+          s = re.sub(r'\n  bottle do\n.*?\n  end\n', '\n', s, flags=re.S)  # old bottle
+          s = re.sub(r'\n{3,}', '\n\n', s)
+          open(path, "w").write(s)
+          EOF
+          git diff
+
+      - name: Check the formula and build the bottle
+        env:
+          TAP: ${{ steps.brew.outputs.tap-name }}
+        run: |
+          brew style "$TAP"
+          brew audit --strict --online --formula "$TAP/$FORMULA"
+          brew install --build-bottle "$TAP/$FORMULA"
+          brew test "$TAP/$FORMULA"
+          cd "$RUNNER_TEMP"
+          brew bottle --json --no-rebuild \
+            --root-url="https://github.com/$GITHUB_REPOSITORY/releases/download/$FORMULA-$VERSION" "$TAP/$FORMULA"
+          cellar=$(jq -r '.[].bottle.cellar' ./*.bottle.json)
+          if [[ "$cellar" != any_skip_relocation ]]; then
+            echo "::error::bottle has cellar '$cellar', so it can't be shared across platforms"; exit 1
+          fi
+          mv ./*.bottle.tar.gz "$FORMULA-$VERSION.all.bottle.tar.gz"
+
+      - name: Add the bottle to the formula
+        env:
+          TAP: ${{ steps.brew.outputs.tap-name }}
+        run: |
+          ROOT_URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$FORMULA-$VERSION" \
+          BOTTLE_SHA=$(sha256sum "$RUNNER_TEMP/$FORMULA-$VERSION.all.bottle.tar.gz" | cut -d' ' -f1) \
+          python3 - <<'EOF'
+          import os, re
+          path = f"Formula/{os.environ['FORMULA']}.rb"
+          s = open(path).read()
+          block = ("  bottle do\n"
+                   f'    root_url "{os.environ["ROOT_URL"]}"\n'
+                   f'    sha256 cellar: :any_skip_relocation, all: "{os.environ["BOTTLE_SHA"]}"\n'
+                   "  end\n")
+          s, n = re.subn(r'^(  license .*\n)', lambda m: m.group(1) + "\n" + block, s, count=1, flags=re.M)
+          assert n == 1, "no license line to put the bottle after"
+          open(path, "w").write(s)
+          EOF
+          brew style "$TAP"
+          git diff
+
+      - name: Upload the bottle
+        run: |
+          tag="$FORMULA-$VERSION"
+          file="$RUNNER_TEMP/$FORMULA-$VERSION.all.bottle.tar.gz"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" "$file" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$tag" "$file" --repo "$GITHUB_REPOSITORY" --title "$FORMULA $VERSION" \
+              --notes "Homebrew bottle for $FORMULA $VERSION. It only contains a shell script, so this one file works on macOS and Linux."
+          fi
+
+      - name: Install it the way users will
+        env:
+          TAP: ${{ steps.brew.outputs.tap-name }}
+        run: |
+          brew uninstall "$FORMULA"
+          brew install "$TAP/$FORMULA" 2>&1 | tee "$RUNNER_TEMP/install.log"
+          grep -q "Pouring $FORMULA-$VERSION.all.bottle.tar.gz" "$RUNNER_TEMP/install.log" ||
+            { echo "::error::Homebrew didn't install from the new bottle"; exit 1; }
+          brew test "$TAP/$FORMULA"
+          "$(brew --prefix)/bin/$FORMULA" -V
+
+      - name: Push the formula
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "Formula/$FORMULA.rb"
+          git commit -m "$FORMULA $VERSION"
+          git push "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" HEAD:main
