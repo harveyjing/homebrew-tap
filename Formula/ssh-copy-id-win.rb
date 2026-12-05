@@ -5,6 +5,11 @@ class SshCopyIdWin < Formula
   sha256 "20bf2807d4f25cff68315d2e23499f9dcefc1a30a201b0d0d446a2362fb8edd7"
   license "MIT"
 
+  bottle do
+    root_url "https://github.com/harveyjing/homebrew-tap/releases/download/ssh-copy-id-win-0.1.1"
+    sha256 cellar: :any_skip_relocation, all: "1041ed97d047a5dfb524d4b6c1bcb841aa0635af85500ce0349cb066a16a132d"
+  end
+
   def install
     bin.install "ssh-copy-id-win"
   end
